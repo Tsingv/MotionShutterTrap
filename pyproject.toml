@@ -1,0 +1,10 @@
+[project]
+name = "sony-motion-control"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "gphoto2",
+    "numpy",
+    "opencv-python",
+    "PySide6",
+]
