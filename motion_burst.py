@@ -14,6 +14,11 @@ from PIL import Image, ImageTk
 
 CONFIG_FILE = "camera_configs.json"
 UI_TICK_MS = 16
+BG_INITIAL_VARIANCE = 25.0
+BG_MAX_VARIANCE = 3600.0
+BG_STD_WEIGHT = 2.5
+BG_VARIANCE_LEARN_MULTIPLIER = 2.0
+MOTION_OPEN_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
 def clear_mac_usb_processes():
     """极其强力地清理 macOS 占用相机的进程（不等待，直接抢占）"""
@@ -102,8 +107,9 @@ class MotionApp:
                     with open(CONFIG_FILE, 'r') as f: data = json.load(f)
                 except: pass
             save_rois = []
+            runtime_keys = ['bg', 'bg_mean', 'bg_var', 'resample_requested']
             for roi in self.roi_configs:
-                save_rois.append({k: v for k, v in roi.items() if k not in ['bg', 'resample_requested']})
+                save_rois.append({k: v for k, v in roi.items() if k not in runtime_keys})
             data[self.serial_number] = {'rotation': self.rotation_state, 'rois': save_rois}
             with open(CONFIG_FILE, 'w') as f:
                 json.dump(data, f, indent=4)
@@ -213,28 +219,50 @@ class MotionApp:
                         tuple(roi['rect_norm']),
                         int(roi['threshold']),
                         float(roi['sensitivity']),
-                        roi.get('bg'),
+                        roi.get('bg_mean', roi.get('bg')),
+                        roi.get('bg_var'),
                         bool(roi.get('resample_requested')),
                     )
                     for i, roi in enumerate(self.roi_configs)
                 ]
 
-            for i, roi, rect_norm, threshold, sensitivity, bg, resample_requested in roi_snapshot:
+            for i, roi, rect_norm, threshold, sensitivity, bg_mean, bg_var, resample_requested in roi_snapshot:
                 nx, ny, nw, nh = rect_norm
                 px, py, pw, ph = int(nx*w), int(ny*h), int(nw*w), int(nh*h)
                 if pw <= 5 or ph <= 5: continue
                 roi_gray = cv2.GaussianBlur(cv2.cvtColor(frame_raw[py:py+ph, px:px+pw], cv2.COLOR_BGR2GRAY), (21,21), 0)
-                if resample_requested or bg is None or bg.shape != roi_gray.shape:
-                    bg = roi_gray.astype(np.float32)
+                roi_float = roi_gray.astype(np.float32)
+                if (
+                    resample_requested
+                    or bg_mean is None
+                    or bg_var is None
+                    or bg_mean.shape != roi_gray.shape
+                    or bg_var.shape != roi_gray.shape
+                ):
+                    bg_mean = roi_float.copy()
+                    bg_var = np.full(roi_gray.shape, BG_INITIAL_VARIANCE, dtype=np.float32)
                     with self.data_lock:
                         if any(current is roi for current in self.roi_configs):
-                            roi['bg'] = bg
+                            roi['bg_mean'] = bg_mean
+                            roi['bg_var'] = bg_var
+                            roi.pop('bg', None)
                             roi['resample_requested'] = False
-                delta = cv2.absdiff(cv2.convertScaleAbs(bg), roi_gray)
-                _, thresh = cv2.threshold(delta, threshold, 255, cv2.THRESH_BINARY)
-                change = np.sum(thresh == 255) / (pw * ph)
+
+                delta = cv2.absdiff(roi_float, bg_mean)
+                adaptive_threshold = np.minimum(
+                    threshold + BG_STD_WEIGHT * np.sqrt(bg_var),
+                    255.0,
+                )
+                thresh = (delta > adaptive_threshold).astype(np.uint8) * 255
+                thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, MOTION_OPEN_KERNEL)
+                change = cv2.countNonZero(thresh) / (pw * ph)
                 is_m = change > sensitivity
-                if not is_m and lr > 0: cv2.accumulateWeighted(roi_gray.astype(np.float32), bg, lr)
+                if lr > 0:
+                    variance_lr = min(lr * BG_VARIANCE_LEARN_MULTIPLIER, 0.05)
+                    cv2.accumulateWeighted((roi_float - bg_mean) ** 2, bg_var, variance_lr)
+                    np.minimum(bg_var, BG_MAX_VARIANCE, out=bg_var)
+                    if not is_m:
+                        cv2.accumulateWeighted(roi_float, bg_mean, lr)
                 if is_m: motion_any = True
                 roi_feedback.append({'norm': (nx, ny, nw, nh), 'change': change, 'triggered': is_m, 'id': i})
             
@@ -348,7 +376,7 @@ class MotionApp:
             nx, ny = max(0, min(1, min(nx1, nx2))), max(0, min(1, min(ny1, ny2)))
             nw, nh = max(0, min(1, abs(nx1-nx2))), max(0, min(1, abs(ny1-ny2)))
             if nw > 0.01 and nh > 0.01:
-                with self.data_lock: self.roi_configs.append({'rect_norm': [nx, ny, nw, nh], 'threshold': 25, 'sensitivity': 0.05, 'bg': None})
+                with self.data_lock: self.roi_configs.append({'rect_norm': [nx, ny, nw, nh], 'threshold': 25, 'sensitivity': 0.05, 'bg_mean': None, 'bg_var': None})
                 self.refresh_roi_ui(); self.save_settings()
             self.canvas.delete("temp_roi")
             self.temp_roi_start = None
