@@ -517,7 +517,7 @@ class MotionWindow(QMainWindow):
     def __init__(self, camera):
         super().__init__()
         self.camera = camera
-        self.setWindowTitle("Sony Professional Motion Control - Qt")
+        self.setWindowTitle("Motion ShutterTrap")
         self.resize(1100, 750)
 
         self.data_lock = threading.Lock()

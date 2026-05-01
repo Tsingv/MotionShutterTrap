@@ -1,10 +1,10 @@
-# Sony ShutterTrap
+# Motion ShutterTrap
 
-面向 macOS 和 Sony 相机的低延迟运动监控自动快门工具。它通过 `gphoto2` 抓取 LiveView 画面，在用户划定的监控区域内检测运动，并在触发时自动调用相机快门。
+面向 `gphoto2` 兼容相机的低延迟运动监控自动快门工具。它通过 LiveView / preview 画面检测用户划定区域内的运动，并在触发时自动调用相机快门。
 
 ## 功能
 
-- Sony 相机 LiveView 实时预览
+- `gphoto2` 兼容相机 LiveView 实时预览
 - 多陷阱配置，每个陷阱可保存独立 ROI 区域
 - 每个 ROI 独立启用、禁用、灵敏度调整和背景重采样
 - 全局噪声阈值与背景更新速度调节
@@ -19,8 +19,8 @@
 - macOS
 - Python 3.10+
 - `uv`
-- 支持 PTP / PC Remote 的 Sony 相机
-- 相机连接模式设置为 `PC Remote`
+- 支持 `gphoto2` LiveView / preview 抓取的相机
+- 支持远程快门触发的相机模式，例如 Sony 的 `PC Remote`
 
 Python 依赖由 `pyproject.toml` 管理：
 
@@ -35,9 +35,9 @@ Python 依赖由 `pyproject.toml` 管理：
 uv run motion_burst.py
 ```
 
-首次启动前，建议确认相机已经通过 USB 连接，并且 Sony 相机菜单中已启用 `PC Remote`。
+首次启动前，建议确认相机已经通过 USB 连接，并且已启用相机厂商对应的远程控制模式。Sony 相机通常需要启用 `PC Remote`。
 
-程序启动时会尝试清理 macOS 可能占用相机的进程，例如 `ptpcamerad`、Photos 和 Image Capture，以便 `gphoto2` 接管相机连接。
+程序启动时会尝试清理 macOS 可能占用相机的进程，例如 `ptpcamerad`、Photos、Image Capture 和部分厂商工具，以便 `gphoto2` 接管相机连接。
 
 ## 基本使用
 
@@ -102,3 +102,12 @@ uv run motion_burst.py
 ```
 
 当前项目是单脚本桌面应用，主要实现位于 `motion_burst.py`。修改相机访问、线程模型或配置格式后，应至少完成一次真实相机启动验证。
+
+## 相机兼容性
+
+Motion ShutterTrap 的核心检测和 UI 不绑定特定品牌，但相机必须同时满足两个条件：
+
+- `gphoto2` 可以稳定抓取预览帧
+- `gphoto2` 可以触发拍照
+
+Sony / macOS 场景是当前主要优化路径。其他品牌相机如果支持上述能力，通常只需要完成真实设备验证和少量连接模式调整。
